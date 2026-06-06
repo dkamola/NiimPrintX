@@ -8,9 +8,10 @@ logger = get_logger()
 
 
 async def find_device(device_name_prefix=None):
-    devices = await BleakScanner.discover()
-    for device in devices:
-        if device.name and device.name.lower().startswith(device_name_prefix.lower())  and len(device.metadata['uuids'])==0:
+    # bleak 1.x usunął BLEDevice.metadata — service UUID-y bierzemy z advertisement data.
+    devices = await BleakScanner.discover(return_adv=True)
+    for device, adv in devices.values():
+        if device.name and device.name.lower().startswith(device_name_prefix.lower()) and len(adv.service_uuids) == 0:
             return device
     raise BLEException(f"Failed to find device {device_name_prefix}")
 
@@ -37,7 +38,9 @@ class BLETransport:
         # Automatically connect if address is provided during initialization
         if self.address:
             self.client = BleakClient(self.address)
-            if await self.client.connect():
+            # bleak 1.x: connect() zwraca None (nie True) — status bierzemy z is_connected.
+            await self.client.connect()
+            if self.client.is_connected:
                 logger.info(f"Connected to {self.address}")
                 return self
             else:
@@ -52,9 +55,11 @@ class BLETransport:
     async def connect(self, address):
         if self.client is None:
             self.client = BleakClient(address)
+        # bleak 1.x: connect() zwraca None (nie True) → po próbie czytamy is_connected,
+        # inaczej PrinterClient.connect uznaje sukces za porażkę i pomija find_characteristics.
         if not self.client.is_connected:
-            return await self.client.connect()
-        return False
+            await self.client.connect()
+        return self.client.is_connected
 
     async def disconnect(self):
         if self.client and self.client.is_connected:
